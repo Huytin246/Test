@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<title>AI Smart Test Platform</title>
+
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@4/dist/tesseract.min.js"></script>
+
+<style>
+body{
+    font-family: Arial;
+    background:#ffffff;
+    margin:0;
+}
+header{
+    background:#f5f5f5;
+    padding:15px;
+    display:flex;
+    justify-content:space-between;
+}
+button{
+    padding:8px 12px;
+    margin:5px 0;
+    cursor:pointer;
+}
+.container{
+    padding:20px;
+}
+.hidden{
+    display:none;
+}
+.question-box{
+    border:1px solid #ddd;
+    padding:10px;
+    margin-bottom:10px;
+}
+.result-box{
+    background:#f0f8ff;
+    padding:15px;
+    margin-top:15px;
+}
+input,select{
+    padding:6px;
+    margin:5px 0;
+    width:100%;
+}
+.search-bar{
+    width:300px;
+}
+</style>
+</head>
+
+<body>
+
+<header>
+    <div>
+        <button onclick="showPage('home')">Trang Chủ</button>
+        <button onclick="showPage('create')">Tạo Đề</button>
+        <button onclick="showPage('report')">Báo Cáo</button>
+    </div>
+    <input class="search-bar" placeholder="Tìm bài kiểm tra..." onkeyup="searchTest(this.value)">
+</header>
+
+<div class="container">
+
+<!-- HOME -->
+<div id="home">
+    <h2>Danh sách bài kiểm tra</h2>
+    <div id="testList"></div>
+</div>
+
+<!-- CREATE -->
+<div id="create" class="hidden">
+    <h2>Tạo bài kiểm tra</h2>
+    <input id="subject" placeholder="Môn học">
+    <input id="grade" placeholder="Lớp">
+    <input id="duration" placeholder="Thời gian (phút)">
+    <input id="maxScore" placeholder="Điểm tối đa">
+    <textarea id="questionsInput" placeholder="Nhập câu hỏi theo format:
+Câu hỏi?
+A.
+B.
+C.
+D.
+Đáp án: A
+"></textarea>
+    <button onclick="createTest()">Tạo bài</button>
+
+    <h3>Upload đề bằng ảnh</h3>
+    <input type="file" onchange="readImage(this)">
+    <div id="ocrResult"></div>
+</div>
+
+<!-- TAKE TEST -->
+<div id="takeTest" class="hidden">
+    <h2 id="testTitle"></h2>
+    <div id="timer"></div>
+    <div id="questionArea"></div>
+    <button onclick="submitTest()">Nộp bài</button>
+    <div id="resultArea"></div>
+</div>
+
+<!-- REPORT -->
+<div id="report" class="hidden">
+    <h2>Báo cáo</h2>
+    <div id="reportContent"></div>
+</div>
+
+</div>
+
+<script>
+
+let tests = JSON.parse(localStorage.getItem("tests")) || [];
+let currentTest = null;
+let userAnswers = [];
+let timeInterval;
+
+function showPage(page){
+    document.querySelectorAll(".container > div").forEach(div=>div.classList.add("hidden"));
+    document.getElementById(page).classList.remove("hidden");
+    if(page==="home") renderTestList();
+    if(page==="report") renderReport();
+}
+
+function createTest(){
+    let id = "T"+Date.now();
+    let test = {
+        id,
+        subject:subject.value,
+        grade:grade.value,
+        duration:parseInt(duration.value),
+        maxScore:parseFloat(maxScore.value),
+        questions:parseQuestions(questionsInput.value),
+        results:[]
+    };
+    tests.push(test);
+    localStorage.setItem("tests",JSON.stringify(tests));
+    alert("Tạo thành công! Link: ?test="+id);
+    showPage("home");
+}
+
+function parseQuestions(text){
+    let blocks = text.split("Đáp án:");
+    let questions = [];
+    blocks.forEach(block=>{
+        if(block.trim()==="") return;
+        let parts = block.split("\n");
+        let q = {
+            text:parts[0],
+            A:parts[1]?.replace("A.",""),
+            B:parts[2]?.replace("B.",""),
+            C:parts[3]?.replace("C.",""),
+            D:parts[4]?.replace("D.",""),
+            correct:block.split("Đáp án:")[1]?.trim()
+        };
+        questions.push(q);
+    });
+    return questions;
+}
+
+function renderTestList(){
+    let list=document.getElementById("testList");
+    list.innerHTML="";
+    tests.forEach(t=>{
+        list.innerHTML+=`
+        <div class="question-box">
+        <b>${t.subject} - Lớp ${t.grade}</b><br>
+        <button onclick="startTest('${t.id}')">Làm bài</button>
+        </div>`;
+    });
+}
+
+function startTest(id){
+    currentTest = tests.find(t=>t.id===id);
+    userAnswers=[];
+    showPage("takeTest");
+    testTitle.innerText=currentTest.subject+" - Lớp "+currentTest.grade;
+    renderQuestions();
+    startTimer(currentTest.duration);
+}
+
+function renderQuestions(){
+    questionArea.innerHTML="";
+    currentTest.questions.forEach((q,i)=>{
+        questionArea.innerHTML+=`
+        <div class="question-box">
+        <b>Câu ${i+1}: ${q.text}</b><br>
+        <input type="radio" name="q${i}" value="A"> ${q.A}<br>
+        <input type="radio" name="q${i}" value="B"> ${q.B}<br>
+        <input type="radio" name="q${i}" value="C"> ${q.C}<br>
+        <input type="radio" name="q${i}" value="D"> ${q.D}<br>
+        </div>`;
+    });
+}
+
+function startTimer(minutes){
+    let time = minutes*60;
+    timer.innerText="Thời gian: "+minutes+" phút";
+    timeInterval=setInterval(()=>{
+        time--;
+        let m=Math.floor(time/60);
+        let s=time%60;
+        timer.innerText="Còn: "+m+"m "+s+"s";
+        if(time<=0){
+            clearInterval(timeInterval);
+            submitTest();
+        }
+    },1000);
+}
+
+function submitTest(){
+    clearInterval(timeInterval);
+    let correct=0;
+    currentTest.questions.forEach((q,i)=>{
+        let selected=document.querySelector(`input[name="q${i}"]:checked`);
+        if(selected && selected.value===q.correct) correct++;
+    });
+    let score=(correct/currentTest.questions.length)*currentTest.maxScore;
+    let ai = analyzeAI(score,correct,currentTest.questions.length);
+    resultArea.innerHTML=`
+    <div class="result-box">
+    <h3>Điểm: ${score.toFixed(2)}</h3>
+    ${ai}
+    </div>`;
+    currentTest.results.push(score);
+    localStorage.setItem("tests",JSON.stringify(tests));
+}
+
+function analyzeAI(score,correct,total){
+    let level="Trung bình";
+    if(score>8) level="Giỏi";
+    else if(score>6) level="Khá";
+    else if(score<4) level="Yếu";
+
+    return `
+    <b>AI Đánh Giá:</b><br>
+    Mức độ hiện tại: ${level}<br>
+    Đúng ${correct}/${total} câu<br>
+    <b>Lộ trình học:</b><br>
+    - Ôn lại phần sai<br>
+    - Làm thêm 50 câu cùng dạng<br>
+    - Luyện đề mỗi tuần 2 lần<br>
+    <b>Lỗi thường gặp:</b><br>
+    - Đọc đề chưa kỹ<br>
+    - Nhầm công thức<br>
+    `;
+}
+
+function renderReport(){
+    let html="";
+    tests.forEach(t=>{
+        if(t.results.length>0){
+            let avg = t.results.reduce((a,b)=>a+b,0)/t.results.length;
+            html+=`
+            <div class="question-box">
+            <b>${t.subject} Lớp ${t.grade}</b><br>
+            Số người làm: ${t.results.length}<br>
+            Điểm trung bình: ${avg.toFixed(2)}
+            </div>`;
+        }
+    });
+    reportContent.innerHTML=html;
+}
+
+function searchTest(keyword){
+    let list=document.getElementById("testList");
+    list.innerHTML="";
+    tests.filter(t=>t.subject.toLowerCase().includes(keyword.toLowerCase()))
+    .forEach(t=>{
+        list.innerHTML+=`
+        <div class="question-box">
+        <b>${t.subject} - Lớp ${t.grade}</b><br>
+        <button onclick="startTest('${t.id}')">Làm bài</button>
+        </div>`;
+    });
+}
+
+function readImage(input){
+    let file=input.files[0];
+    Tesseract.recognize(file,'vie').then(({data:{text}})=>{
+        ocrResult.innerText=text;
+    });
+}
+
+renderTestList();
+
+</script>
+
+</body>
+</html>
